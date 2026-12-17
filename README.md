@@ -6,7 +6,7 @@ Aplikasi web dompet digital kampus ini dibangun menggunakan .NET 8 Web API di si
 ## Dokumen Pendukung
 
 - `Architecture-Document.pdf`: diagram arsitektur, alur aplikasi (sequence diagram), ERD database, daftar endpoint, alasan pemilihan teknologi, keterbatasan solusi, dan rencana skala 100x.
-- `Work-Plan.pdf` dan `work-plan-v2.md`: pembagian tugas, jadwal rencana, dan realisasi pengerjaan.
+- `Work-Plan.pdf`: pembagian tugas, jadwal rencana, dan realisasi pengerjaan.
 
 ## Fitur dan Penanganan Kasus Khusus
 
@@ -28,7 +28,6 @@ Aplikasi web dompet digital kampus ini dibangun menggunakan .NET 8 Web API di si
 ITAT/
 ├── Architecture-Document.pdf
 ├── Work-Plan.pdf
-├── work-plan-v2.md
 ├── KampusPay.sln
 ├── dotnet-tools.json
 ├── .github/workflows/ci.yml
