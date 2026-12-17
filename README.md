@@ -1,163 +1,127 @@
-# KampusPay — Dompet Digital Kampus (Full-Stack C#)
+# KampusPay - Dompet Digital Kampus
 
-**Proyek Seleksi IT Architecture & Technology (AT) — Tema B: Dompet Digital Kampus**  
-Full-Stack C# menggunakan **.NET 8 Web API**, **Blazor WebAssembly (C# & HTML)**, **Entity Framework Core (SQLite Relational ACID)**, **Rate Limiting**, **GitHub Actions CI**, dan **xUnit Integration Tests**.
+Proyek Seleksi IT Architecture & Technology (AT), Tema B: Dompet Digital Kampus.
+Aplikasi web dompet digital kampus ini dibangun menggunakan .NET 8 Web API di sisi backend, Blazor WebAssembly di sisi frontend, dan SQLite dengan Entity Framework Core sebagai database.
 
----
+## Dokumen Pendukung
 
-## Dokumen Proyek
+- `Architecture-Document.pdf`: diagram arsitektur, alur aplikasi (sequence diagram), ERD database, daftar endpoint, alasan pemilihan teknologi, keterbatasan solusi, dan rencana skala 100x.
+- `Work-Plan.pdf` dan `work-plan-v2.md`: pembagian tugas, jadwal rencana, dan realisasi pengerjaan.
 
-- **Dokumen Arsitektur Sistem (PDF):** [`Architecture-Document.pdf`](./Architecture-Document.pdf) — berisi diagram arsitektur, sequence diagram seluruh alur (termasuk klik 2x paralel & rollback tengah transaksi), visual ERD, daftar API, alasan tech stack, serta analisis keterbatasan & rencana skala 100x.
-- **Rencana Kerja & Realisasi:** [`Work-Plan.pdf`](./Work-Plan.pdf) / [`work-plan-v2.md`](./work-plan-v2.md) — pembagian peran, daftar task, perbandingan rencana vs realisasi waktu, dan Gantt chart.
+## Fitur dan Penanganan Kasus Khusus
 
----
+1. **Arsitektur terpisah (Decoupled)**
+   Frontend (`KampusPay.Client`) dan backend (`KampusPay.Api`) berjalan pada port berbeda dan berkomunikasi melalui REST API JSON. Keduanya menggunakan DTO yang sama dari project `KampusPay.Shared`.
 
-## Fitur & Jaminan Arsitektur Utama
+2. **Pencegahan potongan ganda (Idempotency)**
+   Setiap permintaan transfer (`POST /api/wallet/transfer`) wajib membawa header `Idempotency-Key` berupa GUID yang dibuat otomatis di frontend. Jika tombol bayar tertekan dua kali secara bersamaan dengan key yang sama, `IdempotencyMiddleware` dan lock per-key memastikan transaksi hanya diproses satu kali. Permintaan kedua langsung menerima hasil yang tersimpan di tabel `IdempotencyLogs` tanpa memotong saldo ulang.
 
-1. **Arsitektur Terdekopel (Decoupled Client-Server + Clean Architecture)**
-   - Frontend Blazor WebAssembly (`KampusPay.Client`) dan Backend .NET 8 Web API (`KampusPay.Api`) terpisah penuh dan berkomunikasi murni melalui REST API JSON menggunakan shared DTOs (`KampusPay.Shared`).
-2. **Penanganan Kasus Khusus #1 — Idempotency (`Idempotency-Key` + Per-Key Lock)**
-   - Setiap `POST /api/wallet/transfer` wajib menyertakan header `Idempotency-Key` (GUID otomatis dari frontend).
-   - `IdempotencyMiddleware` + `InMemoryIdempotencyKeyLockProvider` menyinkronkan request paralel dengan key sama sehingga saldo hanya dipotong **1 kali** dan request kedua menerima respon cache identik (`X-Idempotency-Replayed: true`) dari tabel `IdempotencyLogs`.
-3. **Penanganan Kasus Khusus #2 — Atomic DB Transaction & Automatic Rollback (ACID)**
-   - Debit pengirim, kredit penerima, pencatatan `Transactions`, dan penyimpanan `IdempotencyLogs` dieksekusi dalam satu `BeginTransactionAsync()`. Jika gagal di tengah jalan, `RollbackAsync()` membatalkan seluruh perubahan secara otomatis.
-   - Database menegakkan `CHECK ("Balance" >= 0)` pada `Users`, `CHECK ("Amount" > 0)` pada `Transactions`, serta `UNIQUE` pada `Users.Email`.
-4. **Keamanan, RBAC & Bonus**
-   - Autentikasi JWT Bearer + Role-Based Authorization (`Admin` vs `Student`).
-   - Tidak ada password maupun secret key yang di-commit ke Git (menggunakan `appsettings.Local.json` yang masuk `.gitignore`).
-   - Built-in **.NET 8 Rate Limiting** (`429 Too Many Requests`) & **GitHub Actions CI** (`.github/workflows/ci.yml`).
+3. **Transaksi atomik dan rollback otomatis**
+   Pemotongan saldo pengirim, penambahan saldo penerima, pencatatan riwayat `Transactions`, dan penyimpanan `IdempotencyLogs` dijalankan dalam satu transaksi database (`BeginTransactionAsync`). Jika terjadi kegagalan di tengah proses, `RollbackAsync` membatalkan seluruh perubahan agar saldo tidak hilang. Di level database juga dipasang constraint `CHECK ("Balance" >= 0)` sehingga saldo tidak mungkin minus.
 
----
+4. **Keamanan dan pembatasan akses**
+   Login menggunakan JWT Bearer dengan pemisahan role `Admin` dan `Student`. Pengguna biasa tidak dapat mengakses endpoint admin (ditolak dengan HTTP 403). Backend juga dilengkapi rate limiting bawaan .NET 8 dan workflow CI di `.github/workflows/ci.yml`.
 
-## Struktur Proyek
+## Struktur Folder
 
 ```text
 ITAT/
-├── Architecture-Document.pdf             # Dokumen Arsitektur (Diagram, Sequence, ERD, Skala 100x)
-├── Work-Plan.pdf                         # Rencana Kerja & Realisasi (PDF)
-├── work-plan-v2.md                       # Rencana Kerja & Realisasi (Markdown)
-├── KampusPay.sln                         # Solution .NET 8
-├── dotnet-tools.json                     # Local tool manifest (dotnet-ef 8.0.11)
-├── .github/workflows/ci.yml              # CI Build & Test otomatis (.NET 8)
+├── Architecture-Document.pdf
+├── Work-Plan.pdf
+├── work-plan-v2.md
+├── KampusPay.sln
+├── dotnet-tools.json
+├── .github/workflows/ci.yml
 ├── src/
-│   ├── KampusPay.Shared/                 # Shared DTOs & Constants (Backend + Blazor)
-│   ├── KampusPay.Domain/                 # Entities (User, Transaction, IdempotencyLog) & Exceptions
-│   ├── KampusPay.Application/            # Interfaces & Services (Auth, Wallet, Admin)
-│   ├── KampusPay.Infrastructure/         # EF Core DbContext, Migrations, DbSeeder, JWT, LockProvider
-│   ├── KampusPay.Api/                    # .NET 8 Web API, Controllers, IdempotencyMiddleware, Swagger
-│   └── KampusPay.Client/                 # Blazor WebAssembly UI (Login, UserDashboard, AdminDashboard)
+│   ├── KampusPay.Shared/          DTO dan konstanta bersama
+│   ├── KampusPay.Domain/          Entitas database dan exception
+│   ├── KampusPay.Application/     Service autentikasi, dompet, dan admin
+│   ├── KampusPay.Infrastructure/  EF Core DbContext, migration, seeder, JWT, lock
+│   ├── KampusPay.Api/             Web API, controller, middleware, Swagger
+│   └── KampusPay.Client/          Frontend Blazor WebAssembly
 └── tests/
-    └── KampusPay.Tests/                  # xUnit Integration Tests (12 Tests)
+    └── KampusPay.Tests/           12 integration test xUnit
 ```
-
----
 
 ## Prasyarat
 
-- **.NET 8 SDK** (`8.0.x`) atau lebih baru dengan runtime .NET 8 terpasang.
-- Browser modern (Chrome, Edge, Firefox, atau Safari).
+- .NET 8 SDK (versi 8.0 atau lebih baru yang memiliki runtime .NET 8)
+- Browser modern (Chrome, Edge, atau Firefox)
 
-Verifikasi SDK:
+Cek instalasi .NET:
 
 ```bash
 dotnet --info
 ```
 
----
+## Konfigurasi Secret Lokal
 
-## Konfigurasi Secret Lokal (Sebelum Menjalankan)
+Sesuai aturan proyek, secret JWT dan password seed tidak di-commit ke Git.
 
-Sesuai aturan keamanan repository, secret JWT dan password seed **tidak di-commit ke Git**.
-
-- **Jika menjalankan dari File ZIP Penyerahan:** file `appsettings.Local.json` sudah disertakan di dalam ZIP — Anda dapat langsung ke langkah **Cara Menjalankan Aplikasi**.
-- **Jika clone langsung dari GitHub:** salin kedua file template berikut lalu isi secret & password pilihan Anda:
+- Jika Anda menjalankan dari file ZIP `ITAT_KELOMPOK4.zip`, file konfigurasi lokal sudah tersedia di dalamnya sehingga aplikasi bisa langsung dijalankan.
+- Jika Anda clone langsung dari GitHub, salin file contoh berikut terlebih dahulu lalu isi nilai secret dan passwordnya:
 
 ```bash
-# 1. Konfigurasi Backend (Jwt:SigningKey minimal 32 karakter & password seed)
 cp src/KampusPay.Api/appsettings.Local.example.json src/KampusPay.Api/appsettings.Local.json
-
-# 2. (Opsional) Preset tombol cepat akun uji pada halaman Login Blazor
 cp src/KampusPay.Client/wwwroot/appsettings.Local.example.json src/KampusPay.Client/wwwroot/appsettings.Local.json
 ```
 
-*(Alternatif: Anda juga dapat menyetel environment variable `Jwt__SigningKey`, `SeedData__AdminPassword`, dan `SeedData__StudentPassword`.)*
-
----
+Konfigurasi juga bisa diberikan lewat environment variable `Jwt__SigningKey`, `SeedData__AdminPassword`, dan `SeedData__StudentPassword`.
 
 ## Cara Menjalankan Aplikasi
 
-Database SQLite (`kampuspay.db`) akan otomatis dibuat, dimigrasi (`InitialCreate`), dan diisi **Seed Data** saat Backend API pertama kali dijalankan.
+Database SQLite (`kampuspay.db`) akan otomatis dibuat, dimigrasi, dan diisi seed data saat backend pertama kali dijalankan.
 
-### 1. Jalankan Backend (.NET 8 Web API)
+1. Jalankan backend API di terminal pertama:
 
 ```bash
 dotnet run --project src/KampusPay.Api --urls http://localhost:5150
 ```
 
-- **Base URL API:** `http://localhost:5150`
-- **Dokumentasi API (Swagger UI):** `http://localhost:5150/swagger` *(aktif secara default)*
+API aktif di `http://localhost:5150` dan dokumentasi Swagger di `http://localhost:5150/swagger`.
 
-### 2. Jalankan Frontend (Blazor WebAssembly)
-
-Buka terminal kedua di folder root proyek:
+2. Jalankan frontend Blazor di terminal kedua:
 
 ```bash
 dotnet run --project src/KampusPay.Client --urls http://localhost:5250
 ```
 
-- **URL Aplikasi Web:** `http://localhost:5250`
+Aplikasi web dapat dibuka di `http://localhost:5250`.
 
----
+## Akun Demo (Seed Data)
 
-## Akun Uji (Seed Data Otomatis)
-
-Saat database kosong, `DbSeeder` menyiapkan 1 Admin, 2 pengguna biasa (Mahasiswa), dan 3 transaksi contoh:
-
-| Peran | Nama | Email | Saldo Awal | Sumber Password |
+| Role | Nama | Email | Saldo Awal | Password |
 | :--- | :--- | :--- | ---: | :--- |
-| **Admin** | Admin Keuangan Kampus | `admin@kampuspay.ac.id` | Rp 0 | `SeedData:AdminPassword` di `appsettings.Local.json` |
-| **Mahasiswa** | Budi Santoso | `budi@mahasiswa.ac.id` | Rp 150.000 | `SeedData:StudentPassword` di `appsettings.Local.json` |
-| **Mahasiswa** | Siti Aminah | `siti@mahasiswa.ac.id` | Rp 75.000 | `SeedData:StudentPassword` di `appsettings.Local.json` |
+| Admin | Admin Keuangan Kampus | `admin@kampuspay.ac.id` | Rp 0 | Lihat `SeedData:AdminPassword` di `appsettings.Local.json` |
+| Mahasiswa | Budi Santoso | `budi@mahasiswa.ac.id` | Rp 150.000 | Lihat `SeedData:StudentPassword` di `appsettings.Local.json` |
+| Mahasiswa | Siti Aminah | `siti@mahasiswa.ac.id` | Rp 75.000 | Lihat `SeedData:StudentPassword` di `appsettings.Local.json` |
 
-*(Jika `src/KampusPay.Client/wwwroot/appsettings.Local.json` tersedia—seperti pada paket ZIP—halaman `/login` menampilkan tombol satu klik untuk langsung mengisi form ketiga akun tersebut.)*
+Pada versi ZIP, halaman login juga menyediakan tombol pilih cepat untuk ketiga akun di atas.
 
----
+## Daftar Endpoint API
 
-## Daftar API Endpoints
+Dokumentasi lengkap dan uji coba endpoint tersedia di `http://localhost:5150/swagger`.
 
-Dokumentasi interaktif lengkap tersedia di **`http://localhost:5150/swagger`**.
-
-| Endpoint | Method | Auth & Header | Deskripsi |
+| Endpoint | Method | Akses | Kegunaan |
 | :--- | :--- | :--- | :--- |
-| `/api/auth/login` | `POST` | Public | Login dan mendapatkan JWT Bearer token |
-| `/api/wallet/profile` | `GET` | Bearer JWT | Profil dan saldo aktif pengguna |
-| `/api/wallet/recipients` | `GET` | Bearer JWT | Daftar mahasiswa tujuan transfer |
-| `/api/wallet/transactions` | `GET` | Bearer JWT | Riwayat transaksi pengguna |
-| `/api/wallet/transfer` | `POST` | Bearer JWT + `Idempotency-Key` | Transfer saldo idempoten & atomik |
-| `/api/admin/topup` | `POST` | Admin JWT | Top up saldo ke akun mahasiswa |
-| `/api/admin/transactions` | `GET` | Admin JWT | Rekap seluruh transaksi sistem |
-| `/api/admin/users` | `GET` | Admin JWT | Daftar seluruh akun & posisi saldo |
+| `/api/auth/login` | POST | Public | Login dan mendapatkan token JWT |
+| `/api/wallet/profile` | GET | Bearer JWT | Melihat profil dan saldo akun |
+| `/api/wallet/recipients` | GET | Bearer JWT | Daftar akun mahasiswa tujuan transfer |
+| `/api/wallet/transactions` | GET | Bearer JWT | Riwayat transaksi pengguna |
+| `/api/wallet/transfer` | POST | Bearer JWT + `Idempotency-Key` | Transfer saldo dengan jaminan idempotensi |
+| `/api/admin/topup` | POST | Admin JWT | Mengisi saldo akun mahasiswa |
+| `/api/admin/transactions` | GET | Admin JWT | Melihat seluruh transaksi di sistem |
+| `/api/admin/users` | GET | Admin JWT | Melihat daftar akun dan saldo terkini |
 
----
+## Menjalankan Automated Test
 
-## Menjalankan Automated Integration Tests (xUnit)
-
-Seluruh test menggunakan kredensial ephemeral yang di-generate per test run dan database SQLite terisolasi (tidak memerlukan `appsettings.Local.json`):
+Pengujian integrasi menggunakan xUnit dan `WebApplicationFactory` dengan database SQLite terisolasi dan kredensial sementara per test, sehingga dapat langsung dijalankan tanpa setup tambahan:
 
 ```bash
 dotnet test KampusPay.sln --logger "console;verbosity=normal"
 ```
 
-### Cakupan 12 Integration Tests
-- **`IdempotencyTests.cs` (5 tests):** 2 request transfer paralel key sama (saldo terpotong 1x, `TxNumber` identik, 1 fresh & 1 replayed), retry sekuensial, header key kosong (`400`), key berbeda diproses terpisah, dan konflik key lintas user (`409`).
-- **`AtomicTransactionTests.cs` (3 tests):** Simulasi kegagalan tengah transaksi setelah sender terdebit (`ITransferFailureHook`) + verifikasi `RollbackAsync()` & retry sukses, saldo tidak cukup (`400`), dan pengujian langsung SQL `CHECK ("Balance" >= 0)` (`DbUpdateException`).
-- **`AuthAndWalletFlowTests.cs` (4 tests):** Validasi login gagal (`401`), akses tanpa token (`401`), RBAC mahasiswa ke endpoint admin (`403`), serta alur penuh Admin Top Up & sinkronisasi saldo/riwayat mahasiswa.
-
----
-
-## Panduan Skenario Video Demo (5–10 Menit)
-
-1. **Arsitektur & Keamanan (1–2 menit):** Tunjukkan `Architecture-Document.pdf` (diagram arsitektur, sequence diagram, ERD), struktur Clean Architecture, dan pemisahan secret via `appsettings.Local.json`.
-2. **Pembuktian Automated Tests (1–2 menit):** Jalankan `dotnet test KampusPay.sln` dan sorot 12/12 test lulus (`IdempotencyTests` & `AtomicTransactionTests`).
-3. **Demo Mahasiswa & Kasus Khusus Klik 2x (2–3 menit):** Login sebagai **Budi Santoso** di `http://localhost:5250`, tunjukkan saldo awal `Rp 150.000` dan GUID `Idempotency-Key`, lalu klik **Simulasi Klik 2x Paralel** → tunjukkan kedua request mengembalikan `TxNumber` identik (1 Fresh, 1 Replayed) dan saldo hanya terpotong 1 kali.
-4. **Demo Admin Top Up & Rekap (2 menit):** Logout dan login sebagai **Admin Keuangan**, lakukan Top Up ke **Siti Aminah**, tunjukkan proyeksi saldo & pembaruan real-time pada tabel **Rekap Transaksi Sistem** serta filter `Top Up` / `Transfer`.
+Ringkasan 12 test yang dijalankan:
+- `IdempotencyTests.cs` (5 test): dua request paralel dengan key sama hanya memotong saldo sekali, retry sekuensial, penolakan tanpa key (400), dua key berbeda diproses terpisah, dan penolakan konflik key lintas akun (409).
+- `AtomicTransactionTests.cs` (3 test): simulasi error setelah saldo pengirim terdebit lalu di-rollback utuh, penolakan saldo tidak cukup (400), dan pengujian constraint SQL `CHECK ("Balance" >= 0)`.
+- `AuthAndWalletFlowTests.cs` (4 test): login gagal (401), akses tanpa token (401), mahasiswa ditolak mengakses endpoint admin (403), serta alur top up admin dan pembaruan saldo mahasiswa.
