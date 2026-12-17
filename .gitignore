@@ -1,0 +1,29 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+## Local secret & environment configs (DO NOT COMMIT — include in submission ZIP)
+appsettings.Local.json
+**/appsettings.Local.json
+appsettings.Secret.json
+**/appsettings.Secret.json
+.env
+.env.local
+
+## Local SQLite databases
+*.db
+*.db-shm
+*.db-wal
+
+## OS / Editor / Scratch
+.DS_Store
+Thumbs.db
+*.log

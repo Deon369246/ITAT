@@ -1,0 +1,226 @@
+@page "/login"
+@layout EmptyLayout
+@inject KampusPayApiClient ApiClient
+@inject CustomAuthStateProvider AuthStateProvider
+@inject DemoAccountCatalog DemoCatalog
+@inject NavigationManager Navigation
+
+<PageTitle>Masuk — KampusPay</PageTitle>
+
+<div class="login-split">
+    <aside class="login-brand-panel" aria-label="Informasi sistem KampusPay">
+        <div class="login-brand-top">
+            <div class="brand-light">
+                <span class="brand-icon-light" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="2" y="5" width="20" height="14" rx="2" />
+                        <line x1="2" y1="10" x2="22" y2="10" />
+                    </svg>
+                </span>
+                <span>KampusPay</span>
+            </div>
+
+            <div class="login-statement">
+                <h1>Portal Pembayaran &amp; Dompet Digital Kampus</h1>
+                <p>
+                    Sistem transaksi non-tunai terpadu untuk kantin, koperasi, dan administrasi keuangan kampus
+                    dengan proteksi idempotensi serta transaksi basis data atomik.
+                </p>
+            </div>
+
+            <dl class="system-specs">
+                <div>
+                    <dt>Proteksi Ganda</dt>
+                    <dd>Header <code>Idempotency-Key</code> (GUID)</dd>
+                </div>
+                <div>
+                    <dt>Integritas Saldo</dt>
+                    <dd>ACID Transaction &amp; Auto-Rollback</dd>
+                </div>
+                <div>
+                    <dt>Otorisasi</dt>
+                    <dd>JWT Bearer &amp; Role-Based Access</dd>
+                </div>
+            </dl>
+        </div>
+
+        <div class="staging-accounts">
+            <div class="staging-header">
+                <span>Akun Pengujian (Seed Data)</span>
+                <small>@(DemoCatalog.Accounts.Count > 0 ? "Klik baris untuk mengisi form" : "Isi password sesuai appsettings.Local.json")</small>
+            </div>
+            <div class="staging-list">
+                @if (DemoCatalog.Accounts.Count > 0)
+                {
+                    @foreach (var acc in DemoCatalog.Accounts)
+                    {
+                        var isAdmin = string.Equals(acc.Role, "Admin", StringComparison.OrdinalIgnoreCase);
+                        <button type="button" class="staging-row" @onclick="() => FillDemo(acc.Email, acc.Password)">
+                            <div>
+                                <strong>@acc.Label</strong>
+                                <span>@acc.Email</span>
+                            </div>
+                            <span class="staging-tag @(isAdmin ? "staging-tag-admin" : "")">@acc.Role</span>
+                        </button>
+                    }
+                }
+                else
+                {
+                    <button type="button" class="staging-row" @onclick='() => FillEmailOnly("budi@mahasiswa.ac.id")'>
+                        <div>
+                            <strong>Budi Santoso</strong>
+                            <span>budi@mahasiswa.ac.id</span>
+                        </div>
+                        <span class="staging-tag">Mahasiswa</span>
+                    </button>
+                    <button type="button" class="staging-row" @onclick='() => FillEmailOnly("siti@mahasiswa.ac.id")'>
+                        <div>
+                            <strong>Siti Aminah</strong>
+                            <span>siti@mahasiswa.ac.id</span>
+                        </div>
+                        <span class="staging-tag">Mahasiswa</span>
+                    </button>
+                    <button type="button" class="staging-row" @onclick='() => FillEmailOnly("admin@kampuspay.ac.id")'>
+                        <div>
+                            <strong>Admin Keuangan</strong>
+                            <span>admin@kampuspay.ac.id</span>
+                        </div>
+                        <span class="staging-tag staging-tag-admin">Admin</span>
+                    </button>
+                }
+            </div>
+        </div>
+    </aside>
+
+    <main class="login-form-panel">
+        <div class="login-form-box">
+            <header class="login-form-header">
+                <h2 id="login-heading">Masuk ke akun Anda</h2>
+                <p>Masukkan email kampus dan kata sandi untuk melanjutkan.</p>
+            </header>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <div class="alert alert-error" role="alert" aria-live="assertive">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    <span>@_errorMessage</span>
+                </div>
+            }
+
+            <EditForm Model="_model" OnValidSubmit="HandleLoginAsync" aria-labelledby="login-heading">
+                <DataAnnotationsValidator />
+
+                <div class="form-field">
+                    <label for="login-email">Email Kampus</label>
+                    <InputText id="login-email"
+                               name="email"
+                               type="email"
+                               @bind-Value="_model.Email"
+                               required
+                               autocomplete="username"
+                               autocorrect="off"
+                               autocapitalize="none"
+                               spellcheck="false"
+                               enterkeyhint="next"
+                               placeholder="nama@mahasiswa.ac.id"
+                               class="control" />
+                    <ValidationMessage For="@(() => _model.Email)" class="field-error" />
+                </div>
+
+                <div class="form-field">
+                    <div class="field-label-row">
+                        <label for="login-password">Kata Sandi</label>
+                        <button type="button"
+                                class="text-action"
+                                aria-pressed="@_showPassword.ToString().ToLowerInvariant()"
+                                @onclick="TogglePasswordVisibility">
+                            @(_showPassword ? "Sembunyikan" : "Tampilkan")
+                        </button>
+                    </div>
+                    <InputText id="login-password"
+                               name="password"
+                               type="@(_showPassword ? "text" : "password")"
+                               @bind-Value="_model.Password"
+                               required
+                               autocomplete="current-password"
+                               enterkeyhint="done"
+                               placeholder="••••••••"
+                               class="control" />
+                    <ValidationMessage For="@(() => _model.Password)" class="field-error" />
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-block" disabled="@_isSubmitting">
+                    @(_isSubmitting ? "Memverifikasi..." : "Masuk")
+                </button>
+            </EditForm>
+
+            <p class="login-footnote">
+                KampusPay &middot; .NET 8 Web API &amp; Blazor WebAssembly
+            </p>
+        </div>
+    </main>
+</div>
+
+@code {
+    private readonly LoginRequest _model = new();
+    private bool _showPassword;
+    private bool _isSubmitting;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true)
+        {
+            Navigation.NavigateTo(state.User.IsInRole(Roles.Admin) ? "/admin" : "/dashboard", replace: true);
+        }
+    }
+
+    private void FillDemo(string email, string password)
+    {
+        _model.Email = email;
+        _model.Password = password;
+        _errorMessage = null;
+    }
+
+    private void FillEmailOnly(string email)
+    {
+        _model.Email = email;
+        _errorMessage = null;
+    }
+
+    private void TogglePasswordVisibility()
+    {
+        _showPassword = !_showPassword;
+    }
+
+    private async Task HandleLoginAsync()
+    {
+        _isSubmitting = true;
+        _errorMessage = null;
+
+        var result = await ApiClient.LoginAsync(_model);
+        _isSubmitting = false;
+
+        if (!result.IsSuccess || result.Data is null)
+        {
+            _errorMessage = result.ErrorMessage ?? "Email atau kata sandi tidak valid.";
+            return;
+        }
+
+        await AuthStateProvider.MarkUserAsAuthenticatedAsync(result.Data);
+
+        if (string.Equals(result.Data.User.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+        {
+            Navigation.NavigateTo("/admin", replace: true);
+        }
+        else
+        {
+            Navigation.NavigateTo("/dashboard", replace: true);
+        }
+    }
+}

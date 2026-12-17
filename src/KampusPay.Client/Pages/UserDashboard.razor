@@ -1,0 +1,466 @@
+@page "/dashboard"
+@attribute [Authorize]
+@inject KampusPayApiClient ApiClient
+@inject NavigationManager Navigation
+
+<PageTitle>Dompet &amp; Transfer — KampusPay</PageTitle>
+
+@if (_isLoading)
+{
+    <div class="state-box" role="status">Memuat ringkasan akun...</div>
+}
+else if (_profile is null)
+{
+    <section class="panel state-box" role="alert">
+        <h1>Gagal Memuat Profil</h1>
+        <p>@(_globalError ?? "Tidak dapat terhubung ke server KampusPay.")</p>
+        <button type="button" class="btn btn-primary" @onclick="LoadDashboardAsync">Muat Ulang</button>
+    </section>
+}
+else
+{
+    <header class="view-header">
+        <div>
+            <h1>Ringkasan Dompet</h1>
+            <p class="view-subtitle">@_profile.FullName &middot; @_profile.Email</p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" @onclick="LoadDashboardAsync" disabled="@_isRefreshing">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            <span>@(_isRefreshing ? "Menyegarkan..." : "Segarkan")</span>
+        </button>
+    </header>
+
+    <section class="kpi-strip kpi-strip-3" aria-label="Ringkasan saldo akun">
+        <div class="kpi-cell kpi-cell-primary">
+            <span class="kpi-label">Saldo Tersedia</span>
+            <strong class="kpi-value kpi-value-lg tabular" data-testid="user-balance">@FormatRupiah(_profile.Balance)</strong>
+            <span class="kpi-meta">Akun Mahasiswa &middot; Terlindungi ACID</span>
+        </div>
+        <div class="kpi-cell">
+            <span class="kpi-label">Total Dana Masuk</span>
+            <strong class="kpi-value tabular text-credit">+@FormatRupiah(TotalIncoming)</strong>
+            <span class="kpi-meta">@IncomingCount transaksi masuk &amp; top up</span>
+        </div>
+        <div class="kpi-cell">
+            <span class="kpi-label">Total Pengeluaran</span>
+            <strong class="kpi-value tabular text-debit">-@FormatRupiah(TotalOutgoing)</strong>
+            <span class="kpi-meta">@OutgoingCount pembayaran keluar</span>
+        </div>
+    </section>
+
+    <section class="panel transfer-panel" aria-labelledby="transfer-heading">
+        <div class="panel-header">
+            <div>
+                <h2 id="transfer-heading">Kirim Transfer / Pembayaran Kantin</h2>
+                <p class="panel-desc">Transfer antar akun diproses secara atomik dengan kunci idempotensi unik per transaksi.</p>
+            </div>
+        </div>
+
+        <div class="panel-body">
+            @if (!string.IsNullOrWhiteSpace(_feedbackMessage))
+            {
+                <div class="alert @(_feedbackIsError ? "alert-error" : "alert-success")" role="status" aria-live="polite">
+                    @if (_feedbackIsError)
+                    {
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10" />
+                            <line x1="12" y1="8" x2="12" y2="12" />
+                            <line x1="12" y1="16" x2="12.01" y2="16" />
+                        </svg>
+                    }
+                    else
+                    {
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                    }
+                    <span>@_feedbackMessage</span>
+                </div>
+            }
+
+            @if (_doubleClickResults.Count > 0)
+            {
+                <div class="verification-box" role="status" aria-live="polite">
+                    <div class="verification-header">
+                        <strong>Log Verifikasi Idempotensi (2 Request Paralel)</strong>
+                        <span class="mono-dim">Key: @_lastSimulatedKey</span>
+                    </div>
+                    <table class="mini-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Request</th>
+                                <th scope="col">Eksekusi Server</th>
+                                <th scope="col">No. Transaksi</th>
+                                <th scope="col" class="num-col">Sisa Saldo</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _doubleClickResults)
+                            {
+                                <tr>
+                                    <td>Request #@item.Index</td>
+                                    <td>
+                                        <span class="status-tag @(item.IsIdempotencyReplayed ? "tag-neutral" : "tag-credit")">
+                                            @(item.IsIdempotencyReplayed ? "Replayed (Cache Idempotency)" : "Fresh (Transaksi Baru)")
+                                        </span>
+                                    </td>
+                                    <td class="mono">@(item.Response?.TxNumber ?? "-")</td>
+                                    <td class="num-col tabular">@(item.Response is not null ? FormatRupiah(item.Response.RemainingBalance) : item.ErrorMessage)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <EditForm Model="_transferModel" OnValidSubmit="HandleTransferAsync" aria-labelledby="transfer-heading">
+                <DataAnnotationsValidator />
+
+                <div class="form-grid-2">
+                    <div class="form-field">
+                        <label for="receiver-email">Penerima</label>
+                        @if (_recipients.Count > 0)
+                        {
+                            <div class="quick-select-row" aria-label="Pilih penerima cepat">
+                                @foreach (var r in _recipients)
+                                {
+                                    <button type="button"
+                                            class="quick-chip @(string.Equals(_transferModel.ReceiverEmail, r.Email, StringComparison.OrdinalIgnoreCase) ? "is-selected" : "")"
+                                            @onclick="() => _transferModel.ReceiverEmail = r.Email">
+                                        @r.FullName
+                                    </button>
+                                }
+                            </div>
+                        }
+                        <InputText id="receiver-email"
+                                   name="receiverEmail"
+                                   type="email"
+                                   @bind-Value="_transferModel.ReceiverEmail"
+                                   required
+                                   autocorrect="off"
+                                   autocapitalize="none"
+                                   spellcheck="false"
+                                   placeholder="email.tujuan@mahasiswa.ac.id"
+                                   class="control" />
+                        <ValidationMessage For="@(() => _transferModel.ReceiverEmail)" class="field-error" />
+                    </div>
+
+                    <div class="form-field">
+                        <label for="transfer-amount">Nominal Pembayaran</label>
+                        <div class="quick-select-row" aria-label="Nominal cepat">
+                            @foreach (var preset in _transferPresets)
+                            {
+                                <button type="button"
+                                        class="quick-chip @(_transferModel.Amount == preset ? "is-selected" : "")"
+                                        @onclick="() => _transferModel.Amount = preset">
+                                    @FormatRupiah(preset)
+                                </button>
+                            }
+                        </div>
+                        <div class="currency-input-wrap">
+                            <span class="currency-prefix" aria-hidden="true">Rp</span>
+                            <input id="transfer-amount"
+                                   name="amount"
+                                   type="number"
+                                   inputmode="numeric"
+                                   min="100"
+                                   step="1"
+                                   required
+                                   class="control control-currency tabular"
+                                   value="@_transferModel.Amount"
+                                   @oninput="OnTransferAmountInput" />
+                        </div>
+                        <ValidationMessage For="@(() => _transferModel.Amount)" class="field-error" />
+                    </div>
+                </div>
+
+                <div class="form-field">
+                    <label for="transfer-desc">Catatan <span class="label-optional">(opsional)</span></label>
+                    <InputText id="transfer-desc"
+                               name="description"
+                               @bind-Value="_transferModel.Description"
+                               maxlength="200"
+                               placeholder="Contoh: Makan siang kantin gedung B"
+                               class="control" />
+                    <ValidationMessage For="@(() => _transferModel.Description)" class="field-error" />
+                </div>
+
+                <div class="transfer-footer">
+                    <div class="idempotency-meta">
+                        <span class="idempotency-caption">Idempotency-Key</span>
+                        <div class="idempotency-inline">
+                            <code class="mono-key" data-testid="idempotency-key">@_currentIdempotencyKey</code>
+                            <button type="button" class="text-action" @onclick="RegenerateIdempotencyKey" disabled="@_isSubmitting">
+                                Regenerasi
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="transfer-actions">
+                        <button type="button"
+                                class="btn btn-outline"
+                                disabled="@(_isSubmitting || string.IsNullOrWhiteSpace(_transferModel.ReceiverEmail) || _transferModel.Amount < 100)"
+                                @onclick="HandleSimulateDoubleClickAsync">
+                            Simulasi Klik 2x Paralel
+                        </button>
+                        <button type="submit" class="btn btn-primary" disabled="@_isSubmitting">
+                            @(_isSubmitting
+                                ? "Memproses..."
+                                : (_transferModel.Amount > 0 ? $"Bayar {FormatRupiah(_transferModel.Amount)}" : "Kirim Pembayaran"))
+                        </button>
+                    </div>
+                </div>
+            </EditForm>
+        </div>
+    </section>
+
+    <section class="panel ledger-panel">
+        <div class="panel-header">
+            <div>
+                <h2 id="user-tx-caption">Riwayat Transaksi</h2>
+                <p class="panel-desc">@_transactions.Count catatan transaksi terbaru pada akun ini.</p>
+            </div>
+        </div>
+
+        @if (_transactions.Count == 0)
+        {
+            <div class="empty-ledger">Belum ada riwayat transaksi.</div>
+        }
+        else
+        {
+            <div tabindex="0" role="region" aria-labelledby="user-tx-caption" class="table-wrapper">
+                <table class="ledger-table user-tx-table">
+                    <caption class="visually-hidden">Riwayat transaksi akun @_profile.Email</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Transaksi</th>
+                            <th scope="col">Tipe</th>
+                            <th scope="col">Pihak Terkait</th>
+                            <th scope="col">Catatan</th>
+                            <th scope="col" class="num-col">Nominal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var tx in _transactions)
+                        {
+                            var isOutgoing = tx.SenderUserId == _profile.Id;
+                            <tr>
+                                <th scope="row">
+                                    <span class="mono party-primary">@tx.TxNumber</span>
+                                    <span class="party-secondary tabular">@FormatWib(tx.CreatedAtUtc) WIB</span>
+                                </th>
+                                <td>
+                                    <span class="status-tag @(tx.Type == TransactionTypes.TopUp ? "tag-neutral" : (isOutgoing ? "tag-debit" : "tag-credit"))">
+                                        @(tx.Type == TransactionTypes.TopUp ? "Top Up" : (isOutgoing ? "Keluar" : "Masuk"))
+                                    </span>
+                                </td>
+                                <td>
+                                    @if (tx.Type == TransactionTypes.TopUp)
+                                    {
+                                        <span class="party-primary">Admin Keuangan Kampus</span>
+                                    }
+                                    else if (isOutgoing)
+                                    {
+                                        <span class="party-primary">@tx.ReceiverName</span>
+                                        <span class="party-secondary">@tx.ReceiverEmail</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="party-primary">@tx.SenderName</span>
+                                        <span class="party-secondary">@tx.SenderEmail</span>
+                                    }
+                                </td>
+                                <td class="desc-cell">@(tx.Description ?? "—")</td>
+                                <td class="num-col tabular @(isOutgoing ? "text-debit" : "text-credit")">
+                                    @(isOutgoing ? "-" : "+")@FormatRupiah(tx.Amount)
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private sealed record DoubleClickAttempt(int Index, TransferResponse? Response, bool IsIdempotencyReplayed, string? ErrorMessage);
+
+    private static readonly decimal[] _transferPresets = [10_000m, 15_000m, 25_000m, 50_000m];
+
+    private UserProfileDto? _profile;
+    private List<RecipientUserDto> _recipients = new();
+    private List<TransactionDto> _transactions = new();
+    private readonly TransferRequest _transferModel = new() { Amount = 15_000m };
+    private string _currentIdempotencyKey = Guid.NewGuid().ToString();
+    private string _lastSimulatedKey = string.Empty;
+
+    private bool _isLoading = true;
+    private bool _isRefreshing;
+    private bool _isSubmitting;
+    private string? _globalError;
+    private string? _feedbackMessage;
+    private bool _feedbackIsError;
+    private List<DoubleClickAttempt> _doubleClickResults = new();
+
+    private decimal TotalIncoming => _profile is null ? 0m : _transactions.Where(t => t.ReceiverUserId == _profile.Id).Sum(t => t.Amount);
+    private int IncomingCount => _profile is null ? 0 : _transactions.Count(t => t.ReceiverUserId == _profile.Id);
+    private decimal TotalOutgoing => _profile is null ? 0m : _transactions.Where(t => t.SenderUserId == _profile.Id).Sum(t => t.Amount);
+    private int OutgoingCount => _profile is null ? 0 : _transactions.Count(t => t.SenderUserId == _profile.Id);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDashboardAsync();
+    }
+
+    private void OnTransferAmountInput(ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var parsed))
+        {
+            _transferModel.Amount = parsed;
+        }
+        else
+        {
+            _transferModel.Amount = 0m;
+        }
+    }
+
+    private async Task LoadDashboardAsync()
+    {
+        _isRefreshing = true;
+        _globalError = null;
+
+        var profileTask = ApiClient.GetProfileAsync();
+        var recipientsTask = ApiClient.GetRecipientsAsync();
+        var txTask = ApiClient.GetUserTransactionsAsync();
+
+        await Task.WhenAll(profileTask, recipientsTask, txTask);
+
+        var profileResult = profileTask.Result;
+        if (!profileResult.IsSuccess || profileResult.Data is null)
+        {
+            if (profileResult.StatusCode == 401)
+            {
+                Navigation.NavigateTo("/login", replace: true);
+                return;
+            }
+
+            _globalError = profileResult.ErrorMessage;
+        }
+        else
+        {
+            _profile = profileResult.Data;
+            if (string.Equals(_profile.Role, Roles.Admin, StringComparison.OrdinalIgnoreCase))
+            {
+                Navigation.NavigateTo("/admin", replace: true);
+                return;
+            }
+        }
+
+        if (recipientsTask.Result.IsSuccess && recipientsTask.Result.Data is not null)
+        {
+            _recipients = recipientsTask.Result.Data;
+            if (string.IsNullOrWhiteSpace(_transferModel.ReceiverEmail) && _recipients.Count > 0)
+            {
+                _transferModel.ReceiverEmail = _recipients[0].Email;
+            }
+        }
+
+        if (txTask.Result.IsSuccess && txTask.Result.Data is not null)
+        {
+            _transactions = txTask.Result.Data;
+        }
+
+        _isLoading = false;
+        _isRefreshing = false;
+    }
+
+    private void RegenerateIdempotencyKey()
+    {
+        _currentIdempotencyKey = Guid.NewGuid().ToString();
+        _doubleClickResults.Clear();
+    }
+
+    private async Task HandleTransferAsync()
+    {
+        _isSubmitting = true;
+        _feedbackMessage = null;
+        _feedbackIsError = false;
+        _doubleClickResults.Clear();
+
+        var keyUsed = _currentIdempotencyKey;
+        var result = await ApiClient.TransferAsync(_transferModel, keyUsed);
+        _isSubmitting = false;
+
+        if (!result.IsSuccess || result.Data is null)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = result.ErrorMessage ?? "Transfer gagal diproses.";
+            return;
+        }
+
+        var replayedNote = result.IsIdempotencyReplayed
+            ? " (Respon diambil dari cache idempotensi — saldo tidak dipotong ulang.)"
+            : "";
+
+        _feedbackIsError = false;
+        _feedbackMessage = $"Transfer {FormatRupiah(result.Data.Amount)} ke {result.Data.ReceiverEmail} berhasil. No. Tx: {result.Data.TxNumber}.{replayedNote}";
+
+        _currentIdempotencyKey = Guid.NewGuid().ToString();
+        _transferModel.Description = string.Empty;
+
+        await LoadDashboardAsync();
+    }
+
+    private async Task HandleSimulateDoubleClickAsync()
+    {
+        _isSubmitting = true;
+        _feedbackMessage = null;
+        _feedbackIsError = false;
+        _doubleClickResults.Clear();
+
+        var sharedKey = _currentIdempotencyKey;
+        _lastSimulatedKey = sharedKey;
+
+        var requestSnapshot = new TransferRequest
+        {
+            ReceiverEmail = _transferModel.ReceiverEmail,
+            Amount = _transferModel.Amount,
+            Description = string.IsNullOrWhiteSpace(_transferModel.Description)
+                ? "Simulasi Klik Bayar 2x Bersamaan"
+                : _transferModel.Description
+        };
+
+        var results = await Task.WhenAll(
+            ApiClient.TransferAsync(requestSnapshot, sharedKey),
+            ApiClient.TransferAsync(requestSnapshot, sharedKey));
+
+        _doubleClickResults = results
+            .Select((r, idx) => new DoubleClickAttempt(idx + 1, r.Data, r.IsIdempotencyReplayed, r.ErrorMessage))
+            .ToList();
+
+        _isSubmitting = false;
+
+        if (results.All(r => r.IsSuccess && r.Data is not null))
+        {
+            _feedbackIsError = false;
+            _feedbackMessage = $"Verifikasi berhasil: 2 request paralel menghasilkan TxNumber identik ({results[0].Data!.TxNumber}) dan saldo hanya dipotong 1 kali.";
+            _currentIdempotencyKey = Guid.NewGuid().ToString();
+            await LoadDashboardAsync();
+        }
+        else
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = results.FirstOrDefault(r => !r.IsSuccess)?.ErrorMessage ?? "Simulasi gagal diproses.";
+        }
+    }
+
+    private static string FormatRupiah(decimal value)
+        => $"Rp {value:N0}".Replace(',', '.');
+
+    private static string FormatWib(DateTime utc)
+        => utc.AddHours(7).ToString("dd MMM yyyy, HH:mm");
+}

@@ -1,0 +1,36 @@
+﻿<CascadingAuthenticationState>
+    <Router AppAssembly="@typeof(App).Assembly">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                <NotAuthorized>
+                    @if (context.User.Identity?.IsAuthenticated != true)
+                    {
+                        <RedirectToLogin />
+                    }
+                    else
+                    {
+                        <section class="panel state-box" role="alert">
+                            <h1>Akses Ditolak</h1>
+                            <p>Akun Anda tidak memiliki izin untuk membuka halaman ini.</p>
+                            <a class="btn btn-primary" href="/">Kembali ke Beranda</a>
+                        </section>
+                    }
+                </NotAuthorized>
+                <Authorizing>
+                    <div class="state-box" role="status">Memeriksa sesi login...</div>
+                </Authorizing>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <PageTitle>Halaman Tidak Ditemukan - KampusPay</PageTitle>
+            <LayoutView Layout="@typeof(MainLayout)">
+                <section class="panel state-box">
+                    <h1>404 — Halaman Tidak Ditemukan</h1>
+                    <p>Halaman yang Anda cari tidak tersedia di KampusPay.</p>
+                    <a class="btn btn-primary" href="/">Kembali ke Beranda</a>
+                </section>
+            </LayoutView>
+        </NotFound>
+    </Router>
+</CascadingAuthenticationState>

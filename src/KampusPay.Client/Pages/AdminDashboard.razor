@@ -1,0 +1,374 @@
+@page "/admin"
+@attribute [Authorize(Roles = Roles.Admin)]
+@inject KampusPayApiClient ApiClient
+
+<PageTitle>Panel Admin — KampusPay</PageTitle>
+
+@if (_isLoading)
+{
+    <div class="state-box" role="status">Memuat data administrasi...</div>
+}
+else
+{
+    <header class="view-header">
+        <div>
+            <h1>Panel Admin Keuangan</h1>
+            <p class="view-subtitle">Pengelolaan top up saldo mahasiswa dan audit transaksi sistem.</p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" @onclick="LoadAdminDataAsync" disabled="@_isRefreshing">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            <span>@(_isRefreshing ? "Menyegarkan..." : "Segarkan")</span>
+        </button>
+    </header>
+
+    <section class="kpi-strip kpi-strip-4" aria-label="Statistik sistem">
+        <div class="kpi-cell">
+            <span class="kpi-label">Mahasiswa Terdaftar</span>
+            <strong class="kpi-value tabular">@_students.Count</strong>
+        </div>
+        <div class="kpi-cell">
+            <span class="kpi-label">Total Saldo Beredar</span>
+            <strong class="kpi-value tabular">@FormatRupiah(_students.Sum(s => s.Balance))</strong>
+        </div>
+        <div class="kpi-cell">
+            <span class="kpi-label">Total Transaksi</span>
+            <strong class="kpi-value tabular">@_transactions.Count</strong>
+        </div>
+        <div class="kpi-cell">
+            <span class="kpi-label">Volume Top Up</span>
+            <strong class="kpi-value tabular text-credit">@FormatRupiah(_transactions.Where(t => t.Type == TransactionTypes.TopUp).Sum(t => t.Amount))</strong>
+        </div>
+    </section>
+
+    <div class="admin-workspace-grid">
+        <section class="panel" aria-labelledby="topup-heading">
+            <div class="panel-header">
+                <div>
+                    <h2 id="topup-heading">Top Up Saldo Mahasiswa</h2>
+                    <p class="panel-desc">Penambahan saldo dicatat sebagai transaksi kredit atomik.</p>
+                </div>
+            </div>
+
+            <div class="panel-body">
+                @if (!string.IsNullOrWhiteSpace(_feedbackMessage))
+                {
+                    <div class="alert @(_feedbackIsError ? "alert-error" : "alert-success")" role="status" aria-live="polite">
+                        @if (_feedbackIsError)
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <circle cx="12" cy="12" r="10" />
+                                <line x1="12" y1="8" x2="12" y2="12" />
+                                <line x1="12" y1="16" x2="12.01" y2="16" />
+                            </svg>
+                        }
+                        else
+                        {
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                        }
+                        <span>@_feedbackMessage</span>
+                    </div>
+                }
+
+                <EditForm Model="_topUpModel" OnValidSubmit="HandleTopUpAsync" aria-labelledby="topup-heading">
+                    <DataAnnotationsValidator />
+
+                    <div class="form-field">
+                        <label for="topup-student">Akun Mahasiswa</label>
+                        <InputSelect id="topup-student" name="targetEmail" @bind-Value="_topUpModel.TargetEmail" required class="control">
+                            <option value="">Pilih mahasiswa...</option>
+                            @foreach (var student in _students)
+                            {
+                                <option value="@student.Email">@student.FullName (@student.Email)</option>
+                            }
+                        </InputSelect>
+                        <ValidationMessage For="@(() => _topUpModel.TargetEmail)" class="field-error" />
+                    </div>
+
+                    <div class="form-field">
+                        <label for="topup-amount">Nominal Top Up</label>
+                        <div class="quick-select-row" aria-label="Nominal top up cepat">
+                            @foreach (var preset in _topUpPresets)
+                            {
+                                <button type="button"
+                                        class="quick-chip @(_topUpModel.Amount == preset ? "is-selected" : "")"
+                                        @onclick="() => _topUpModel.Amount = preset">
+                                    @FormatRupiah(preset)
+                                </button>
+                            }
+                        </div>
+                        <div class="currency-input-wrap">
+                            <span class="currency-prefix" aria-hidden="true">Rp</span>
+                            <input id="topup-amount"
+                                   name="amount"
+                                   type="number"
+                                   inputmode="numeric"
+                                   min="1000"
+                                   step="1"
+                                   required
+                                   class="control control-currency tabular"
+                                   value="@_topUpModel.Amount"
+                                   @oninput="OnTopUpAmountInput" />
+                        </div>
+                        <ValidationMessage For="@(() => _topUpModel.Amount)" class="field-error" />
+                    </div>
+
+                    @if (SelectedStudent is not null)
+                    {
+                        <div class="projection-bar">
+                            <span>Saldo saat ini: <strong class="tabular">@FormatRupiah(SelectedStudent.Balance)</strong></span>
+                            <span aria-hidden="true">&rarr;</span>
+                            <span>Estimasi baru: <strong class="tabular text-credit">@FormatRupiah(SelectedStudent.Balance + Math.Max(0m, _topUpModel.Amount))</strong></span>
+                        </div>
+                    }
+
+                    <div class="form-field">
+                        <label for="topup-desc">Keterangan <span class="label-optional">(opsional)</span></label>
+                        <InputText id="topup-desc"
+                                   name="description"
+                                   @bind-Value="_topUpModel.Description"
+                                   maxlength="200"
+                                   placeholder="Contoh: Setoran tunai loket keuangan"
+                                   class="control" />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-block" disabled="@_isSubmitting">
+                        @(_isSubmitting
+                            ? "Memproses Top Up..."
+                            : (_topUpModel.Amount > 0 ? $"Proses Top Up {FormatRupiah(_topUpModel.Amount)}" : "Proses Top Up"))
+                    </button>
+                </EditForm>
+            </div>
+        </section>
+
+        <section class="panel" aria-labelledby="students-table-caption">
+            <div class="panel-header">
+                <div>
+                    <h2 id="students-table-caption">Saldo Akun Mahasiswa</h2>
+                    <p class="panel-desc">Posisi saldo real-time seluruh mahasiswa.</p>
+                </div>
+            </div>
+
+            <div tabindex="0" role="region" aria-labelledby="students-table-caption" class="table-wrapper table-wrapper-flush">
+                <table class="ledger-table students-table">
+                    <caption class="visually-hidden">Daftar mahasiswa dan saldo terkini</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Mahasiswa</th>
+                            <th scope="col" class="num-col">Saldo</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var student in _students)
+                        {
+                            <tr>
+                                <th scope="row">
+                                    <span class="party-primary">@student.FullName</span>
+                                    <span class="party-secondary">@student.Email</span>
+                                </th>
+                                <td class="num-col tabular text-credit">@FormatRupiah(student.Balance)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <section class="panel ledger-panel">
+        <div class="panel-header panel-header-toolbar">
+            <div>
+                <h2 id="admin-tx-caption">Rekap Transaksi Sistem</h2>
+                <p class="panel-desc">Menampilkan @FilteredTransactions.Count() dari @_transactions.Count transaksi.</p>
+            </div>
+
+            <search class="ledger-toolbar">
+                <label for="tx-search" class="visually-hidden">Cari transaksi</label>
+                <input id="tx-search"
+                       type="search"
+                       class="control control-search"
+                       placeholder="Cari No. Tx, email, catatan..."
+                       @bind="_searchQuery"
+                       @bind:event="oninput" />
+
+                <fieldset class="segmented-control">
+                    <legend class="visually-hidden">Filter jenis transaksi</legend>
+                    <label class="segment @(_typeFilter == "ALL" ? "is-active" : "")">
+                        <input type="radio" name="txType" class="visually-hidden" checked="@(_typeFilter == "ALL")" @onchange='() => _typeFilter = "ALL"' />
+                        <span>Semua</span>
+                    </label>
+                    <label class="segment @(_typeFilter == TransactionTypes.TopUp ? "is-active" : "")">
+                        <input type="radio" name="txType" class="visually-hidden" checked="@(_typeFilter == TransactionTypes.TopUp)" @onchange='() => _typeFilter = TransactionTypes.TopUp' />
+                        <span>Top Up</span>
+                    </label>
+                    <label class="segment @(_typeFilter == TransactionTypes.Transfer ? "is-active" : "")">
+                        <input type="radio" name="txType" class="visually-hidden" checked="@(_typeFilter == TransactionTypes.Transfer)" @onchange='() => _typeFilter = TransactionTypes.Transfer' />
+                        <span>Transfer</span>
+                    </label>
+                </fieldset>
+            </search>
+        </div>
+
+        @if (!FilteredTransactions.Any())
+        {
+            <div class="empty-ledger">Tidak ada transaksi yang cocok dengan filter pencarian.</div>
+        }
+        else
+        {
+            <div tabindex="0" role="region" aria-labelledby="admin-tx-caption" class="table-wrapper table-wrapper-flush">
+                <table class="ledger-table admin-tx-table">
+                    <caption class="visually-hidden">Seluruh transaksi sistem KampusPay</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Transaksi</th>
+                            <th scope="col">Tipe</th>
+                            <th scope="col">Alur Pihak</th>
+                            <th scope="col">Catatan</th>
+                            <th scope="col" class="num-col">Nominal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var tx in FilteredTransactions)
+                        {
+                            <tr>
+                                <th scope="row">
+                                    <span class="mono party-primary">@tx.TxNumber</span>
+                                    <span class="party-secondary tabular">@FormatWib(tx.CreatedAtUtc) WIB</span>
+                                </th>
+                                <td>
+                                    <span class="status-tag @(tx.Type == TransactionTypes.TopUp ? "tag-neutral" : "tag-credit")">
+                                        @tx.Type
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="party-primary">@(tx.SenderEmail ?? "Admin Kampus") &rarr;</span>
+                                    <span class="party-secondary">@tx.ReceiverEmail</span>
+                                </td>
+                                <td class="desc-cell">@(tx.Description ?? "—")</td>
+                                <td class="num-col tabular">@FormatRupiah(tx.Amount)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}
+
+@code {
+    private static readonly decimal[] _topUpPresets = [25_000m, 50_000m, 100_000m, 250_000m];
+
+    private List<UserProfileDto> _students = new();
+    private List<TransactionDto> _transactions = new();
+    private readonly TopUpRequest _topUpModel = new() { Amount = 50_000m };
+
+    private string _searchQuery = string.Empty;
+    private string _typeFilter = "ALL";
+    private bool _isLoading = true;
+    private bool _isRefreshing;
+    private bool _isSubmitting;
+    private string? _feedbackMessage;
+    private bool _feedbackIsError;
+
+    private UserProfileDto? SelectedStudent =>
+        _students.FirstOrDefault(s => string.Equals(s.Email, _topUpModel.TargetEmail, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<TransactionDto> FilteredTransactions =>
+        _transactions.Where(tx =>
+        {
+            if (_typeFilter != "ALL" && !string.Equals(tx.Type, _typeFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(_searchQuery))
+            {
+                return true;
+            }
+
+            var q = _searchQuery.Trim();
+            return tx.TxNumber.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (tx.SenderEmail?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                || tx.ReceiverEmail.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (tx.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+        });
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAdminDataAsync();
+    }
+
+    private void OnTopUpAmountInput(ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var parsed))
+        {
+            _topUpModel.Amount = parsed;
+        }
+        else
+        {
+            _topUpModel.Amount = 0m;
+        }
+    }
+
+    private async Task LoadAdminDataAsync()
+    {
+        _isRefreshing = true;
+
+        var usersTask = ApiClient.GetAllUsersAsync();
+        var txTask = ApiClient.GetAllTransactionsAsync();
+        await Task.WhenAll(usersTask, txTask);
+
+        if (usersTask.Result.IsSuccess && usersTask.Result.Data is not null)
+        {
+            _students = usersTask.Result.Data
+                .Where(u => string.Equals(u.Role, Roles.Student, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (string.IsNullOrWhiteSpace(_topUpModel.TargetEmail) && _students.Count > 0)
+            {
+                _topUpModel.TargetEmail = _students[0].Email;
+            }
+        }
+
+        if (txTask.Result.IsSuccess && txTask.Result.Data is not null)
+        {
+            _transactions = txTask.Result.Data;
+        }
+
+        _isLoading = false;
+        _isRefreshing = false;
+    }
+
+    private async Task HandleTopUpAsync()
+    {
+        _isSubmitting = true;
+        _feedbackMessage = null;
+        _feedbackIsError = false;
+
+        var result = await ApiClient.TopUpAsync(_topUpModel);
+        _isSubmitting = false;
+
+        if (!result.IsSuccess || result.Data is null)
+        {
+            _feedbackIsError = true;
+            _feedbackMessage = result.ErrorMessage ?? "Top up gagal diproses.";
+            return;
+        }
+
+        _feedbackIsError = false;
+        _feedbackMessage = $"Top Up {FormatRupiah(result.Data.Amount)} ke {result.Data.ReceiverEmail} berhasil. Saldo baru: {FormatRupiah(result.Data.NewBalance)} (No. Tx: {result.Data.TxNumber}).";
+        _topUpModel.Description = string.Empty;
+
+        await LoadAdminDataAsync();
+    }
+
+    private static string FormatRupiah(decimal value)
+        => $"Rp {value:N0}".Replace(',', '.');
+
+    private static string FormatWib(DateTime utc)
+        => utc.AddHours(7).ToString("dd MMM yyyy, HH:mm");
+}

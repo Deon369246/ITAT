@@ -1,0 +1,30 @@
+﻿@page "/"
+@inject AuthenticationStateProvider AuthStateProvider
+@inject NavigationManager Navigation
+
+<PageTitle>KampusPay</PageTitle>
+
+<div class="state-box" role="status">Mengarahkan ke KampusPay...</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = state.User;
+
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+            return;
+        }
+
+        if (user.IsInRole(Roles.Admin))
+        {
+            Navigation.NavigateTo("/admin", replace: true);
+        }
+        else
+        {
+            Navigation.NavigateTo("/dashboard", replace: true);
+        }
+    }
+}
